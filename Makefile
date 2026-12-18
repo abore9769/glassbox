@@ -1,4 +1,5 @@
 .PHONY: build test lint lint-strict lint-unused test-unused validate-ci validate-interface clean
+.PHONY: test-plugin test-focused
 .PHONY: rust-lint rust-lint-strict rust-test rust-build lint-all-strict
 .PHONY: build test lint validate-errors clean bench bench-rpc bench-sim bench-replay bench-sourcemap bench-profile bench-perf-regression
 .PHONY: fmt fmt-go fmt-rust pre-commit
@@ -15,7 +16,10 @@
 # Build variables
 VERSION?=$(shell git describe --tags --always --dirty 2>/dev/null || echo "dev")
 COMMIT_SHA?=$(shell git rev-parse HEAD 2>/dev/null || echo "unknown")
-BUILD_DATE?=$(shell date -u +"%Y-%m-%dT%H:%M:%SZ" 2>/dev/null || echo "unknown")
+# BUILD_DATE is derived from SOURCE_DATE_EPOCH (the HEAD commit timestamp) so
+# that two builds from the same source produce an identical date string.
+# Using wall-clock time here would break binary reproducibility across machines.
+# SOURCE_DATE_EPOCH is set below; it must be defined first.
 DIST_DIR?=dist/release
 
 # ── Reproducible builds ────────────────────────────────────────────────────
@@ -30,6 +34,14 @@ DIST_DIR?=dist/release
 # Reference: https://reproducible-builds.org/docs/source-date-epoch/
 SOURCE_DATE_EPOCH?=$(shell git log -1 --format=%ct 2>/dev/null || echo "0")
 export SOURCE_DATE_EPOCH
+
+# BUILD_DATE is derived from SOURCE_DATE_EPOCH so that every build of the same
+# commit produces an identical date string regardless of when it is run.
+# date -u -d is GNU (Linux); date -u -r is BSD (macOS).
+BUILD_DATE?=$(shell \
+  date -u -d "@$(SOURCE_DATE_EPOCH)" +"%Y-%m-%dT%H:%M:%SZ" 2>/dev/null || \
+  date -u -r "$(SOURCE_DATE_EPOCH)"  +"%Y-%m-%dT%H:%M:%SZ" 2>/dev/null || \
+  echo "unknown")
 
 # Manifest signing variables — override on the command line or via environment.
 # GLASSBOX_MANIFEST_SIGNING_KEY must be set externally (never default here).
@@ -248,6 +260,38 @@ sbom-diff:
 test:
 	go test ./...
 
+# ──────────────────────────────────────────────
+# Focused test commands
+#
+# Narrow invocations for iterating on a single area without running the
+# full suite.  Each command is copy-pasteable from a clean checkout.
+#
+#   make test-plugin
+#     Runs the custom decoder plugin tests in ./internal/cmd.
+#     Expected: "--- PASS: TestRunPlugin" lines and "ok  .../internal/cmd".
+#
+#   make test-focused
+#     Prints the focused invocations below; run them directly as needed.
+#     Expected: exit 0 and the command list on stdout.
+#
+# Direct equivalents (same commands, no Make wrapper):
+#   go test ./internal/cmd -run TestRunPlugin -v
+#   go test ./internal/cmd -run TestCanonicalConformance -v
+#   go test ./internal/decoder/...
+# ──────────────────────────────────────────────
+
+# Run the custom decoder plugin tests only.
+# See examples/plugins/custom-decoder/README.md for the plugin build steps.
+test-plugin:
+	go test ./internal/cmd -run TestRunPlugin -v
+
+# Print focused test command examples for narrow iteration.
+test-focused:
+	@echo "Focused test commands (run from the repository root):"
+	@echo "  go test ./internal/cmd -run TestRunPlugin -v"
+	@echo "  go test ./internal/cmd -run TestCanonicalConformance -v"
+	@echo "  go test ./internal/decoder/..."
+
 # Run full linter suite
 lint:
 	golangci-lint run
@@ -395,7 +439,13 @@ fmt: fmt-go fmt-rust
 # Pre-commit setup
 # ──────────────────────────────────────────────
 
-# Install pre-commit hooks
+# Install the git pre-commit hooks defined in .pre-commit-config.yaml.
+#
+# Run once per clone:  make pre-commit
+# The hooks then run automatically on `git commit`.  To run them manually
+# against every tracked file:  pre-commit run --all-files
+# To bypass the hooks for a single commit (use sparingly):
+#   git commit --no-verify
 pre-commit:
 	@echo "Setting up pre-commit hooks..."
 	@if command -v pre-commit >/dev/null 2>&1; then \

@@ -24,6 +24,9 @@ test/regression/
 
 Each subdirectory has its own `README.md` with layer-specific rules.
 
+Text fixtures must use LF line endings; see [Line endings](#line-endings) for
+the rule and the check command.
+
 ### Fixture index
 
 `fixture_index.json` is a deterministic, auto-generated catalogue of every
@@ -83,6 +86,9 @@ Where:
   `pr401`).
 - `<ext>` — file extension appropriate for the content type. Compound
   extensions such as `.trace.json` or `.expected.txt` are allowed.
+
+Line endings are not part of the name, but they are checked: text fixtures use
+LF only. See [Line endings](#line-endings).
 
 ### How the index script applies these rules
 
@@ -155,6 +161,51 @@ breaks down as:
 
 When you add a fixture, compare the failure count before and after your
 change. Your fixture should add no new `[WARN]` or `[FAIL]` lines.
+
+---
+
+## Line endings
+
+Fixtures are committed and checked out on Linux, macOS, and Windows, so line
+endings are part of the fixture contract:
+
+- **Text fixtures use LF only.** This covers every `.json`, `.txt`, `.env`,
+  `.md`, and shell (`.sh`) fixture under `test/regression/fixtures/`. A CRLF
+  byte pair in a text fixture changes the fixture's byte content and can make
+  golden-output comparisons fail on Linux CI.
+- **CRLF is only permitted for fixtures that are explicitly Windows or
+  binary.** Such a fixture must say so in its filename or in its layer
+  `README.md` (for example a `.crlf.txt` fixture that exercises Windows line
+  handling). Binary fixtures (e.g. `.wasm`) are not line-ending checked.
+
+Do not rely on `core.autocrlf` or `.gitattributes` to normalise fixtures after
+the fact; write the fixture with LF from the start.
+
+### Checking line endings
+
+From the repository root (requires `bash`):
+
+```bash
+./scripts/validate-docs.sh --fixtures
+```
+
+This runs the focused CRLF check over `test/regression/fixtures/`. On success
+it prints:
+
+```
+[OK]   Fixture line endings are LF-only.
+```
+
+and exits 0. When a text fixture contains CRLF it prints one line per file and
+exits 1, for example:
+
+```
+[FAIL] CRLF line endings in test/regression/fixtures/cli/cli_format_yaml_issue230_expected.txt
+[FAIL] 1 fixture(s) with CRLF line endings.
+```
+
+Fix the reported file by rewriting it with LF endings (for example
+`sed -i 's/\r$//' <file>` on Linux/macOS) and re-run the check.
 
 ---
 
@@ -240,3 +291,207 @@ comment in the fixture file records the exact command used:
 
 Run that command and replace the fixture with the new output.  Commit both
 files together so the fixture and its generator stay in sync.
+
+---
+
+## Retiring obsolete fixtures
+
+A fixture is obsolete when the failure class it covers is no longer reachable
+in the codebase — for example because the code path was deleted, the API was
+removed, or the scenario is now prevented at a higher layer so a regression
+test at this layer is redundant.
+
+Retiring a fixture incorrectly can silently remove coverage. Follow this
+procedure to retire one safely.
+
+### Decision checklist
+
+Before retiring a fixture, confirm **all** of the following:
+
+- [ ] The failure class the fixture covers is no longer reachable. Grep for
+  the `_failure_class` value and the scenario slug across `internal/` and
+  `integration/` to confirm no test still loads the file.
+- [ ] No `TestRegression_*` function references the fixture filename or its
+  derived test-helper call.
+- [ ] The PR that introduced the fixture (the `_issue` or `pr` number in the
+  filename) has a comment or closing note explaining why the scenario no longer
+  applies.
+- [ ] The fixture is not listed in an external run-book, operator guide, or
+  `docs/` page as a concrete example. If it is, update that page first.
+
+If any box is unchecked, do not retire the fixture yet. Open a follow-up issue
+to track the prerequisite work.
+
+### Retirement steps
+
+1. **Confirm coverage is not lost.** Run the regression suite before touching
+   any file:
+
+   ```bash
+   go test -run TestRegression ./...
+   ```
+
+   Record the passing test count. After removal it must stay the same (or
+   increase if you are replacing the fixture with a better one).
+
+2. **Remove the fixture file.** Delete the file from its layer directory.
+   For fixtures with companion files (e.g. `.env.json` + `.expected.txt`),
+   remove all companions together in the same commit.
+
+3. **Remove or update the consuming test.** If a `TestRegression_*` function
+   loads the retired fixture, delete the function or replace it with a fixture
+   that covers an active failure class. Never leave a test that references a
+   deleted file — it will fail in CI.
+
+4. **Regenerate the fixture index.**
+
+   ```bash
+   ./scripts/index_regression_fixtures.sh
+   ```
+
+   Commit the updated `fixture_index.json` in the same PR as the deletion.
+   See [Regenerating the fixture index](#regenerating-the-fixture-index) for
+   the full regeneration procedure.
+
+5. **Re-run the check.** Confirm the retirement did not introduce new index
+   failures beyond the pre-existing baseline:
+
+   ```bash
+   ./scripts/index_regression_fixtures.sh --check-only
+   ```
+
+   The failure count must not increase from the pre-existing 45.
+
+6. **Update the PR description.** List the exact files removed, the reason the
+   scenario is no longer reachable, and the test whose `go test` output
+   confirms no coverage was lost. Reference the original issue or PR that added
+   the fixture.
+
+### What to do with fixtures that are wrong but still used
+
+If a fixture is incorrect (wrong stub values, stale field names, broken
+`content_hash`) but a live test still loads it, do not silently fix it in
+place — the test may be masking a real failure. Instead:
+
+1. File an issue describing the incorrectness.
+2. Write a replacement fixture with the correct content and a new scenario slug
+   referencing the new issue number.
+3. Update the test to load the replacement.
+4. Retire the original fixture using the procedure above.
+
+This keeps the git history auditable: the old fixture and the new one exist
+side-by-side in the same PR, making the intent clear to reviewers.
+
+### Fixtures that must not be retired
+
+The following fixture types have additional constraints before retirement:
+
+| Type | Constraint |
+|------|-----------|
+| Signed audit fixtures (`audit/`) | The key pair used to sign must also be rotated or documented as revoked before the fixture is removed. |
+| Fixtures referenced in `docs/` examples | Update the docs page and any navigation-map entry in the same PR. |
+| Fixtures listed in `fixture_index.json` by hand | Remove the entry from `fixture_index.json` **and** regenerate with the script so the auto-generated version is consistent. |
+
+---
+
+## Regenerating the fixture index
+
+`fixture_index.json` is the authoritative catalogue of every fixture file.
+It is generated by `scripts/index_regression_fixtures.sh` and must be kept in
+sync with the files in `test/regression/fixtures/`.
+
+### When to regenerate
+
+Regenerate any time you:
+
+- Add a new fixture file to any layer directory.
+- Delete or rename a fixture file.
+- Change a fixture's `_failure_class`, `_issue`, or `schema_version` metadata.
+
+If you skip regeneration, CI will detect the mismatch when
+`--check-only` runs in the `ci-gate` job and block the PR.
+
+### How to regenerate
+
+From the repository root (requires `bash` and `python3`):
+
+```bash
+./scripts/index_regression_fixtures.sh
+```
+
+The script rewrites `test/regression/fixture_index.json` in place and prints
+a summary such as:
+
+```
+[OK]   Wrote fixture_index.json: 9 fixtures across 7 layers.
+```
+
+Commit `fixture_index.json` together with any fixture additions or deletions
+in the same PR — reviewers must be able to see both the fixture change and the
+resulting index update in a single diff.
+
+### What the script writes
+
+Each entry in the generated index contains:
+
+| Field | Source |
+|-------|--------|
+| `path` | Repo-relative path from the repository root, e.g. `test/regression/fixtures/rpc/rpc_gettransaction_notfound_issue150.json` |
+| `layer` | The subdirectory name immediately under `fixtures/` (e.g. `rpc`, `replay`) |
+| `failure_class` | The `_failure_class` value from the fixture file, or `""` if absent |
+| `issue_ref` | The numeric digits matched by `(?:issue\|pr)(\d+)` in the filename, or `""` if absent |
+| `schema_version` | The `schema_version` value from the fixture file, or `""` if absent |
+| `test_name` | The filename stem with all extensions removed (e.g. `rpc_gettransaction_notfound_issue150`) |
+
+> **Note:** The committed `fixture_index.json` as of current `main` was
+> hand-written and differs from what the script produces. It uses short
+> `fixtures/...` paths instead of the full `test/regression/fixtures/...`
+> paths the script emits, stores Go function names in `test_name` instead of
+> filename stems, and has no `schema_version` field. When you regenerate for
+> the first time those values will change. That is expected — record it in your
+> PR description so reviewers understand the diff.
+
+### Verifying without regenerating
+
+To check whether the index is current without overwriting it (for example in
+CI or before submitting a PR):
+
+```bash
+./scripts/index_regression_fixtures.sh --check-only
+```
+
+Exit codes:
+
+| Code | Meaning |
+|------|---------|
+| `0` | Index is current and all naming checks pass |
+| `1` | One or more checks failed; see `[WARN]`/`[FAIL]` lines for details |
+
+A clean run prints:
+
+```
+[OK]   All fixture index checks passed.
+```
+
+### Known baseline and what counts as a new failure
+
+On current `main`, `--check-only` exits 1 with `45 check(s) failed.` That
+count is pre-existing and comes from hand-written fixtures and the out-of-sync
+`fixture_index.json` described in [Known baseline](#known-baseline).
+
+When you add or remove fixtures, the failure count must not increase. Compare
+the count before and after your change:
+
+```bash
+# Before your change (on main)
+./scripts/index_regression_fixtures.sh --check-only 2>&1 | tail -1
+# 45 check(s) failed.
+
+# After your change (on your branch)
+./scripts/index_regression_fixtures.sh --check-only 2>&1 | tail -1
+# Should still read: 45 check(s) failed.  (or fewer if you fixed some)
+```
+
+If your change increases the count, fix the new failures before opening a PR.
+The most common causes are a missing issue/PR reference in the filename and a
+duplicate fixture ID within a layer.
