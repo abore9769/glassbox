@@ -57,6 +57,9 @@ Or from a JSON envelope file:
 glassbox debug --json-file tx.json
 ```
 
+For worked examples with expected output and assumptions, see
+[docs/debug-command.md](docs/debug-command.md).
+
 Expected output (testnet success):
 
 ```
@@ -271,9 +274,10 @@ go build -o ./bin/generate-xdr-snapshot ./cmd/generate-xdr-snapshot
 The snapshot format is soroban-cli compatible:
 `{"ledgerEntries": [["<BASE64_KEY>", "<BASE64_VALUE>"], ...]}`
 
-See [docs/snapshot-deduplication.md](docs/snapshot-deduplication.md) for how duplicate
-ledger entries are handled during replay, and [docs/sandboxed-replay.md](docs/sandboxed-replay.md)
-for isolating replay in a sandbox environment.
+See [docs/debug-command.md](docs/debug-command.md) for end-to-end worked examples of
+offline XDR/JSON replay and snapshot save/load, [docs/snapshot-deduplication.md](docs/snapshot-deduplication.md)
+for how duplicate ledger entries are handled during replay, and
+[docs/sandboxed-replay.md](docs/sandboxed-replay.md) for isolating replay in a sandbox environment.
 
 ### Audit Log Signing (software / HSM)
 
@@ -790,6 +794,7 @@ glassbox version --json
 ## Documentation
 
 - **[Navigation Map](docs/navigation-map.md)**: Goal-oriented journey index — find the right document for debugging, session management, signing, automation, observability, and security review without searching every guide.
+- **[Debug Command](docs/debug-command.md)**: Worked examples for `glassbox debug` — offline XDR and JSON envelope replay, snapshot save/load, and the `--live` ledger flag.
 - **[Session Subcommand Reference](docs/session-reference.md)**: Single-page reference for every `glassbox session` subcommand: flags, examples, exit codes, and conflict policies.
 - **[Session Recovery Decision](docs/session-recovery-decision.md)**: Decision flowchart for `session recover`: when recovery proceeds, when it refuses, and what to do when both paths fail.
 - **[Session Locking](docs/session-locking.md)**: Advisory lock protocol, concurrent-write conflict behaviour, and `SESSION_WRITE_CONFLICT` resolution.
